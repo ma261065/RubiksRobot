@@ -8,11 +8,22 @@ import jpeg
 import gc
 import ujson
 import cube_colors
-from machine import Pin, PWM
+from machine import Pin, PWM, SoftI2C
 from camera import Camera, GrabMode, PixelFormat, FrameSize
+from servo import Servos
 
 CROP_SATURATION_NUMERATOR = 5
 CROP_SATURATION_DENOMINATOR = 4
+GRIPPER_COMMANDS = {
+    ('left', 'open'): (4, 20),
+    ('left', 'close'): (4, 0),
+    ('left', 'rotate-left'): (0, 0),
+    ('left', 'rotate-right'): (0, 90),
+    ('right', 'open'): (12, 20),
+    ('right', 'close'): (12, 0),
+    ('right', 'rotate-left'): (8, 0),
+    ('right', 'rotate-right'): (8, 90),
+}
 
 # AI Thinker-style ESP32-CAM pinout for generic firmware (data pins D0-D7).
 cam = Camera(data_pins=[5, 18, 19, 21, 36, 39, 34, 35],
@@ -32,6 +43,8 @@ cam = Camera(data_pins=[5, 18, 19, 21, 36, 39, 34, 35],
     grab_mode=GrabMode.WHEN_EMPTY)
 
 flash = PWM(Pin(4), freq=5000, duty_u16=0)
+gripper_i2c = SoftI2C(Pin(15), Pin(14))
+grippers = Servos(gripper_i2c)
 
 class CameraWebServer:
     def __init__(self, ssid, password):
@@ -274,6 +287,39 @@ class CameraWebServer:
                                    'Connection: close\r\n\r\n').format(len(body))
                         client.sendall(headers.encode('utf-8'))
                         client.sendall(body)
+
+            elif path.split('?', 1)[0] == '/gripper':
+                params = {}
+                if '?' in path:
+                    query_string = path.split('?', 1)[1]
+                    for param in query_string.split('&'):
+                        if '=' in param:
+                            key, value = param.split('=', 1)
+                            params[key] = value
+
+                command = GRIPPER_COMMANDS.get(
+                    (params.get('side'), params.get('action')))
+                if command is None:
+                    client.send('HTTP/1.1 400 Bad Request\r\n')
+                    client.send('Content-Type: text/plain\r\n')
+                    client.send('Connection: close\r\n\r\n')
+                    client.send('Invalid gripper command')
+                    return
+
+                try:
+                    grippers.position(*command)
+                except (OSError, ValueError) as e:
+                    print(f"Gripper error: {e}")
+                    client.send('HTTP/1.1 500 Internal Server Error\r\n')
+                    client.send('Content-Type: text/plain\r\n')
+                    client.send('Connection: close\r\n\r\n')
+                    client.send(str(e))
+                    return
+
+                client.send('HTTP/1.1 200 OK\r\n')
+                client.send('Content-Type: text/plain\r\n')
+                client.send('Connection: close\r\n\r\n')
+                client.send('OK')
 
             elif path.startswith('/cropped'):
                 # Serve cropped image

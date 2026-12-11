@@ -18,9 +18,13 @@ def load_server():
     machine.Pin = MagicMock()
     machine.Pin.OUT = 1
     machine.PWM = MagicMock()
+    machine.SoftI2C = MagicMock()
+    servo = types.ModuleType("servo")
+    servo.Servos = MagicMock()
     modules = {
         "camera": camera,
         "machine": machine,
+        "servo": servo,
         "network": types.ModuleType("network"),
         "jpeg": types.ModuleType("jpeg"),
         "ujson": json,
@@ -39,6 +43,45 @@ class CaptureTests(unittest.TestCase):
     def setUp(self):
         self.module = load_server()
         self.server = self.module.CameraWebServer("ssid", "password")
+
+    def test_left_gripper_uses_test_servo_wiring(self):
+        self.module.SoftI2C.assert_called_once_with(
+            self.module.Pin(15), self.module.Pin(14)
+        )
+        self.module.Servos.assert_called_once_with(
+            self.module.SoftI2C.return_value
+        )
+
+    def test_gripper_requests_use_expected_channels_and_positions(self):
+        commands = (
+            ("left", "open", 4, 20),
+            ("left", "close", 4, 0),
+            ("left", "rotate-left", 0, 0),
+            ("left", "rotate-right", 0, 90),
+            ("right", "open", 12, 20),
+            ("right", "close", 12, 0),
+            ("right", "rotate-left", 8, 0),
+            ("right", "rotate-right", 8, 90),
+        )
+        for side, action, index, degrees in commands:
+            with self.subTest(side=side, action=action):
+                client = MagicMock()
+                client.recv.return_value = (
+                    f"GET /gripper?side={side}&action={action} "
+                    "HTTP/1.1\r\n\r\n".encode()
+                )
+                self.server.handle_request(client)
+                self.module.grippers.position.assert_called_with(index, degrees)
+                client.send.assert_any_call("HTTP/1.1 200 OK\r\n")
+
+    def test_gripper_rejects_unknown_commands(self):
+        client = MagicMock()
+        client.recv.return_value = (
+            b"GET /gripper?side=middle&action=open HTTP/1.1\r\n\r\n"
+        )
+        self.server.handle_request(client)
+        self.module.grippers.position.assert_not_called()
+        client.send.assert_any_call("HTTP/1.1 400 Bad Request\r\n")
 
     def test_generic_firmware_receives_ai_thinker_pinout(self):
         self.module.Camera.assert_called_once_with(

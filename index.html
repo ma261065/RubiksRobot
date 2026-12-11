@@ -221,6 +221,51 @@
         </div>
         <p>Changes apply when you press Capture. Turn off auto exposure to use the manual slider.
            White balance presets depend on the camera sensor.</p>
+
+        <div class="images-container">
+            <section class="image-section" aria-labelledby="leftGripperHeading">
+                <h3 id="leftGripperHeading">Left Gripper</h3>
+                <div class="controls">
+                    <button id="leftOpenBtn" onclick="setGripper('left', 'open')"
+                            style="background-color: #4CAF50;">
+                        Open
+                    </button>
+                    <button id="leftCloseBtn" onclick="setGripper('left', 'close')"
+                            style="background-color: #607D8B;">
+                        Close
+                    </button>
+                    <button id="leftRotateLeftBtn" onclick="setGripper('left', 'rotate-left')"
+                            style="background-color: #2196F3;">
+                        Rotate Left
+                    </button>
+                    <button id="leftRotateRightBtn" onclick="setGripper('left', 'rotate-right')"
+                            style="background-color: #2196F3;">
+                        Rotate Right
+                    </button>
+                </div>
+            </section>
+            <section class="image-section" aria-labelledby="rightGripperHeading">
+                <h3 id="rightGripperHeading">Right Gripper</h3>
+                <div class="controls">
+                    <button id="rightOpenBtn" onclick="setGripper('right', 'open')"
+                            style="background-color: #4CAF50;">
+                        Open
+                    </button>
+                    <button id="rightCloseBtn" onclick="setGripper('right', 'close')"
+                            style="background-color: #607D8B;">
+                        Close
+                    </button>
+                    <button id="rightRotateLeftBtn" onclick="setGripper('right', 'rotate-left')"
+                            style="background-color: #2196F3;">
+                        Rotate Left
+                    </button>
+                    <button id="rightRotateRightBtn" onclick="setGripper('right', 'rotate-right')"
+                            style="background-color: #2196F3;">
+                        Rotate Right
+                    </button>
+                </div>
+            </section>
+        </div>
         
         <div class="images-container">
             <div class="image-section">
@@ -302,6 +347,37 @@
             statusTimeout = setTimeout(() => {
                 status.style.display = 'none';
             }, 3000);
+        }
+
+        async function setGripper(side, action) {
+            const buttons = ['OpenBtn', 'CloseBtn', 'RotateLeftBtn', 'RotateRightBtn']
+                .map(suffix => document.getElementById(side + suffix));
+            buttons.forEach(button => { button.disabled = true; });
+            const sideName = side === 'left' ? 'Left' : 'Right';
+            const progressText = {
+                open: 'opening',
+                close: 'closing',
+                'rotate-left': 'rotating left',
+                'rotate-right': 'rotating right'
+            };
+            const completeText = {
+                open: 'opened',
+                close: 'closed',
+                'rotate-left': 'rotated left',
+                'rotate-right': 'rotated right'
+            };
+            showStatus(sideName + ' gripper ' + progressText[action] + '...');
+
+            try {
+                const response = await fetch(
+                    '/gripper?side=' + side + '&action=' + action);
+                if (!response.ok) throw new Error(await response.text());
+                showStatus(sideName + ' gripper ' + completeText[action]);
+            } catch (error) {
+                showStatus('Gripper control failed: ' + error.message, true);
+            } finally {
+                buttons.forEach(button => { button.disabled = false; });
+            }
         }
         
         async function captureImage() {

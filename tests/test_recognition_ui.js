@@ -30,6 +30,7 @@ class Element {
 }
 
 const elements = {};
+const fetchCalls = [];
 const document = {
     getElementById(id) {
         if (!elements[id]) elements[id] = new Element();
@@ -40,12 +41,28 @@ const document = {
     }
 };
 const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+assert(html.includes('<h3 id="leftGripperHeading">Left Gripper</h3>'));
+assert(html.includes('<h3 id="rightGripperHeading">Right Gripper</h3>'));
+for (const side of ['left', 'right']) {
+    for (const [suffix, label] of [
+        ['OpenBtn', 'Open'],
+        ['CloseBtn', 'Close'],
+        ['RotateLeftBtn', 'Rotate Left'],
+        ['RotateRightBtn', 'Rotate Right']
+    ]) {
+        assert.match(html, new RegExp(
+            `id="${side}${suffix}"[\\s\\S]*?>\\s*${label}\\s*<`));
+    }
+}
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 let fetchResult;
 const context = {
     document,
     window: {},
-    fetch: () => fetchResult,
+    fetch: url => {
+        fetchCalls.push(url);
+        return fetchResult;
+    },
     setTimeout: () => 1,
     clearTimeout: () => {}
 };
@@ -53,6 +70,19 @@ vm.createContext(context);
 vm.runInContext(script, context);
 
 async function main() {
+    fetchResult = Promise.resolve({ok: true, text: async () => ''});
+    await context.setGripper('left', 'rotate-left');
+    assert.strictEqual(fetchCalls[0], '/gripper?side=left&action=rotate-left');
+    assert.strictEqual(elements.leftOpenBtn.disabled, false);
+    await context.setGripper('right', 'rotate-right');
+    assert.strictEqual(fetchCalls[1], '/gripper?side=right&action=rotate-right');
+    assert.strictEqual(elements.status.textContent, 'Right gripper rotated right');
+
+    fetchResult = Promise.resolve({ok: false, text: async () => 'Servo unavailable'});
+    await context.setGripper('left', 'open');
+    assert.strictEqual(elements.status.textContent,
+        'Gripper control failed: Servo unavailable');
+
     const rows = [['R', 'G', 'Y'], ['W', 'R', 'Y'], ['O', 'B', '?']];
     fetchResult = Promise.resolve({ok: true, json: async () => rows});
     await context.recognizeColors();
