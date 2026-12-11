@@ -1,0 +1,640 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Camera Control</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f0f0f0;
+        }
+        .container {
+            background-color: white;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #333;
+            text-align: center;
+        }
+        h3 {
+            color: #555;
+            margin-top: 0;
+        }
+        .controls {
+            margin: 20px 0;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            align-items: center;
+        }
+        .control-group {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 10px;
+            background-color: #f8f8f8;
+            border-radius: 5px;
+        }
+        label {
+            font-weight: bold;
+            min-width: 100px;
+        }
+        input[type="range"] {
+            width: 150px;
+        }
+        button {
+            background-color: #4CAF50;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 16px;
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+        button:hover {
+            background-color: #45a049;
+        }
+        button:disabled {
+            background-color: #ccc;
+            cursor: not-allowed;
+        }
+        .images-container {
+            display: flex;
+            gap: 20px;
+            flex-wrap: wrap;
+            align-items: flex-start;
+        }
+        .image-section {
+            flex: 1;
+            min-width: 300px;
+        }
+        #imageContainer {
+            position: relative;
+            display: inline-block;
+            margin: 20px 0;
+            border: 2px solid #ddd;
+        }
+        #cameraImage {
+            max-width: 100%;
+            display: block;
+        }
+        #cropBox {
+            position: absolute;
+            border: 2px dashed #ff0000;
+            background-color: rgba(255, 0, 0, 0.1);
+            cursor: move;
+            display: none;
+        }
+        .crop-handle {
+            position: absolute;
+            width: 10px;
+            height: 10px;
+            background-color: #ff0000;
+            border: 1px solid white;
+        }
+        .crop-handle.nw { top: -5px; left: -5px; cursor: nw-resize; }
+        .crop-handle.ne { top: -5px; right: -5px; cursor: ne-resize; }
+        .crop-handle.sw { bottom: -5px; left: -5px; cursor: sw-resize; }
+        .crop-handle.se { bottom: -5px; right: -5px; cursor: se-resize; }
+        #croppedContainer {
+            border: 2px solid #4CAF50;
+            display: inline-block;
+            margin: 20px 0;
+        }
+        #croppedImage {
+            max-width: 100%;
+            display: block;
+        }
+        #status {
+            margin: 10px 0;
+            padding: 10px;
+            background-color: #e8f4f8;
+            border-radius: 5px;
+            display: none;
+        }
+        .camera-icon {
+            width: 20px;
+            height: 20px;
+        }
+        .control-group input[type="checkbox"] {
+            width: auto;
+        }
+        .cube-face {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 5px;
+            width: min(240px, 100%);
+            padding: 5px;
+            background: #222;
+            border-radius: 6px;
+            box-sizing: border-box;
+        }
+        .cube-sticker {
+            aspect-ratio: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 4px;
+            font-weight: bold;
+            font-size: 1.25rem;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Rubik's Cube Robot</h1>
+        
+        <div class="controls">
+            <button id="captureBtn" onclick="captureImage()">
+                <svg class="camera-icon" viewBox="0 0 24 24" fill="white">
+                    <path d="M12 15.2A3.2 3.2 0 1 1 15.2 12 3.2 3.2 0 0 1 12 15.2z"/>
+                    <path d="M9.88 3.5L9 2H15L14.12 3.5H20A2 2 0 0 1 22 5.5V18A2 2 0 0 1 20 20H4A2 2 0 0 1 2 18V5.5A2 2 0 0 1 4 3.5H9.88M12 17A5 5 0 1 0 7 12A5 5 0 0 0 12 17z"/>
+                </svg>
+                Capture
+            </button>
+            
+            <div class="control-group">
+                <label for="quality">Quality:</label>
+                <input type="range" id="quality" min="0" max="100" value="90"
+                       oninput="updateValue('quality', this.value)">
+                <span id="qualityValue">90</span>
+            </div>
+            
+            <div class="control-group">
+                <label for="flash">Flash:</label>
+                <input type="checkbox" id="flash" checked>
+            </div>
+            <div class="control-group">
+                <label for="flashLevel">Flash level:</label>
+                <input type="range" id="flashLevel" min="0" max="100" value="2"
+                       oninput="updateValue('flashLevel', this.value)">
+                <span id="flashLevelValue">2</span>%
+            </div>
+            
+            <div class="control-group">
+                <label for="brightness">Brightness:</label>
+                <input type="range" id="brightness" min="-2" max="2" value="0" step="1"
+                       oninput="updateValue('brightness', this.value)">
+                <span id="brightnessValue">0</span>
+            </div>
+            
+            <div class="control-group">
+                <label for="contrast">Contrast:</label>
+                <input type="range" id="contrast" min="-2" max="2" value="2" step="1"
+                       oninput="updateValue('contrast', this.value)">
+                <span id="contrastValue">2</span>
+            </div>
+            
+            <div class="control-group">
+                <label for="saturation">Saturation:</label>
+                <input type="range" id="saturation" min="-2" max="2" value="2" step="1"
+                       oninput="updateValue('saturation', this.value)">
+                <span id="saturationValue">2</span>
+            </div>
+
+            <div class="control-group">
+                <label for="autoExposure">Auto exposure:</label>
+                <input type="checkbox" id="autoExposure" checked
+                       onchange="document.getElementById('exposure').disabled = this.checked">
+            </div>
+            <div class="control-group">
+                <label for="exposure">Manual exposure:</label>
+                <input type="range" id="exposure" min="0" max="1200" value="300" step="1" disabled
+                       oninput="updateValue('exposure', this.value)">
+                <span id="exposureValue">300</span>
+            </div>
+
+            <div class="control-group">
+                <label for="whiteBalance">White balance:</label>
+                <input type="range" id="whiteBalance" min="0" max="4" value="2" step="1"
+                       oninput="updateWhiteBalance(this.value)">
+                <span id="whiteBalanceValue">Cloudy</span>
+            </div>
+        </div>
+        <p>Changes apply when you press Capture. Turn off auto exposure to use the manual slider.
+           White balance presets depend on the camera sensor.</p>
+        
+        <div class="images-container">
+            <div class="image-section">
+                <h3>Original Image</h3>
+                <div id="imageContainer">
+                    <img id="cameraImage" src="/image" alt="Camera Image" onload="imageLoaded()" onerror="imageFailed()">
+                    <div id="cropBox">
+                        <div class="crop-handle nw"></div>
+                        <div class="crop-handle ne"></div>
+                        <div class="crop-handle sw"></div>
+                        <div class="crop-handle se"></div>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="image-section" id="croppedSection" style="display: none;">
+                <h3>Cropped Image</h3>
+                <p>For recognition, crop close around one roughly upright face. The crop has 1.25x saturation.</p>
+                <div id="croppedContainer">
+                    <img id="croppedImage" alt="Cropped Image">
+                </div>
+            </div>
+        </div>
+        
+        <div class="controls">
+            <button id="cropBtn" onclick="cropImage()" style="display:none; background-color: #2196F3;">
+                Crop Selection
+            </button>
+            <button id="resetBtn" onclick="resetCrop()" style="display:none; background-color: #f44336;">
+                Reset Crop
+            </button>
+            <button id="saveCropBtn" onclick="saveCrop()" style="display:none; background-color: #4CAF50;">
+                Save Cropped as cube_cropped.jpg
+            </button>
+            <button id="recognizeBtn" onclick="recognizeColors()" style="display:none; background-color: #673AB7;">
+                Recognize Colours
+            </button>
+        </div>
+
+        <div id="recognitionResult" style="display:none;" aria-live="polite">
+            <h3>Recognized Face</h3>
+            <div id="cubeFace" class="cube-face" role="img"></div>
+            <p>Check the result before use. ? means the colour is unknown.</p>
+        </div>
+        <div id="status"></div>
+    </div>
+    
+    <script>
+        let isDrawing = false;
+        let startX, startY;
+        let cropX1, cropY1, cropX2, cropY2;
+        let isDragging = false;
+        let isResizing = false;
+        let resizeHandle = null;
+        let dragStartX, dragStartY;
+        let originalCropBox = {};
+        let statusTimeout;
+        let recognitionVersion = 0;
+        
+        const imageContainer = document.getElementById('imageContainer');
+        const cropBox = document.getElementById('cropBox');
+        const image = document.getElementById('cameraImage');
+        
+        function updateValue(id, value) {
+            document.getElementById(id + 'Value').textContent = value;
+        }
+
+        function updateWhiteBalance(value) {
+            document.getElementById('whiteBalanceValue').textContent =
+                ['Auto', 'Sunny', 'Cloudy', 'Office', 'Home'][Number(value)];
+        }
+
+        function showStatus(message, isError = false) {
+            const status = document.getElementById('status');
+            status.textContent = message;
+            status.style.display = 'block';
+            status.style.backgroundColor = isError ? '#ffe8e8' : '#e8f4f8';
+            clearTimeout(statusTimeout);
+            statusTimeout = setTimeout(() => {
+                status.style.display = 'none';
+            }, 3000);
+        }
+        
+        async function captureImage() {
+            recognitionVersion++;
+            document.getElementById('recognitionResult').style.display = 'none';
+            const btn = document.getElementById('captureBtn');
+            btn.disabled = true;
+            showStatus('Capturing image...');
+            
+            // Get current settings
+            const params = new URLSearchParams({
+                quality: document.getElementById('quality').value,
+                brightness: document.getElementById('brightness').value,
+                contrast: document.getElementById('contrast').value,
+                saturation: document.getElementById('saturation').value,
+                flash: document.getElementById('flash').checked ? '1' : '0',
+                flash_level: document.getElementById('flashLevel').value,
+                exposure: document.getElementById('autoExposure').checked
+                    ? 'auto' : document.getElementById('exposure').value,
+                white_balance: document.getElementById('whiteBalance').value
+            });
+            
+            try {
+                const response = await fetch('/capture?' + params);
+                if (response.ok) {
+                    // Reload image
+                    image.src = '/image?' + new Date().getTime();
+                    showStatus('Loading captured image...');
+                    // Hide cropped image when new capture is taken
+                    document.getElementById('croppedSection').style.display = 'none';
+                    resetCrop();
+                } else {
+                    showStatus('Failed to capture image: ' + await response.text(), true);
+                }
+            } catch (error) {
+                showStatus('Error: ' + error, true);
+            } finally {
+                btn.disabled = false;
+            }
+        }
+        
+        function imageLoaded() {
+            // Enable crop functionality when image loads
+            setupCropHandlers();
+            showStatus('Image captured successfully!');
+        }
+
+        function imageFailed() {
+            showStatus('Failed to load captured image', true);
+        }
+        
+        function setupCropHandlers() {
+            // Mouse events for drawing crop box
+            imageContainer.addEventListener('mousedown', startCrop);
+            imageContainer.addEventListener('mousemove', drawCrop);
+            imageContainer.addEventListener('mouseup', endCrop);
+            
+            // Touch events for mobile
+            imageContainer.addEventListener('touchstart', handleTouch);
+            imageContainer.addEventListener('touchmove', handleTouch);
+            imageContainer.addEventListener('touchend', handleTouch);
+            
+            // Crop box drag and resize
+            cropBox.addEventListener('mousedown', startDrag);
+            document.addEventListener('mousemove', drag);
+            document.addEventListener('mouseup', endDrag);
+            
+            // Resize handles
+            const handles = cropBox.querySelectorAll('.crop-handle');
+            handles.forEach(handle => {
+                handle.addEventListener('mousedown', startResize);
+            });
+        }
+        
+        function startCrop(e) {
+            if (e.target !== image) return;
+            
+            const rect = image.getBoundingClientRect();
+            startX = e.clientX - rect.left;
+            startY = e.clientY - rect.top;
+            isDrawing = true;
+            
+            cropBox.style.display = 'block';
+            cropBox.style.left = startX + 'px';
+            cropBox.style.top = startY + 'px';
+            cropBox.style.width = '0px';
+            cropBox.style.height = '0px';
+        }
+        
+        function drawCrop(e) {
+            if (!isDrawing) return;
+            
+            const rect = image.getBoundingClientRect();
+            const currentX = e.clientX - rect.left;
+            const currentY = e.clientY - rect.top;
+            
+            const left = Math.min(startX, currentX);
+            const top = Math.min(startY, currentY);
+            const width = Math.abs(currentX - startX);
+            const height = Math.abs(currentY - startY);
+            
+            cropBox.style.left = left + 'px';
+            cropBox.style.top = top + 'px';
+            cropBox.style.width = width + 'px';
+            cropBox.style.height = height + 'px';
+        }
+        
+        function endCrop(e) {
+            if (!isDrawing) return;
+            isDrawing = false;
+            
+            // Calculate crop coordinates
+            const rect = image.getBoundingClientRect();
+            const scaleX = image.naturalWidth / image.width;
+            const scaleY = image.naturalHeight / image.height;
+            
+            cropX1 = Math.round(parseInt(cropBox.style.left) * scaleX);
+            cropY1 = Math.round(parseInt(cropBox.style.top) * scaleY);
+            cropX2 = Math.round((parseInt(cropBox.style.left) + parseInt(cropBox.style.width)) * scaleX);
+            cropY2 = Math.round((parseInt(cropBox.style.top) + parseInt(cropBox.style.height)) * scaleY);
+            
+            // Show crop button if selection is valid
+            if (cropX2 > cropX1 && cropY2 > cropY1) {
+                document.getElementById('cropBtn').style.display = 'inline-block';
+                document.getElementById('resetBtn').style.display = 'inline-block';
+            }
+        }
+        
+        function startDrag(e) {
+            if (e.target.classList.contains('crop-handle')) return;
+            isDragging = true;
+            dragStartX = e.clientX;
+            dragStartY = e.clientY;
+            originalCropBox = {
+                left: parseInt(cropBox.style.left),
+                top: parseInt(cropBox.style.top)
+            };
+            e.preventDefault();
+        }
+        
+        function drag(e) {
+            if (isDragging) {
+                const deltaX = e.clientX - dragStartX;
+                const deltaY = e.clientY - dragStartY;
+                
+                cropBox.style.left = (originalCropBox.left + deltaX) + 'px';
+                cropBox.style.top = (originalCropBox.top + deltaY) + 'px';
+            } else if (isResizing) {
+                handleResize(e);
+            }
+        }
+        
+        function endDrag() {
+            isDragging = false;
+            isResizing = false;
+            resizeHandle = null;
+            endCrop();
+        }
+        
+        function startResize(e) {
+            isResizing = true;
+            resizeHandle = e.target;
+            dragStartX = e.clientX;
+            dragStartY = e.clientY;
+            originalCropBox = {
+                left: parseInt(cropBox.style.left),
+                top: parseInt(cropBox.style.top),
+                width: parseInt(cropBox.style.width),
+                height: parseInt(cropBox.style.height)
+            };
+            e.stopPropagation();
+            e.preventDefault();
+        }
+        
+        function handleResize(e) {
+            const deltaX = e.clientX - dragStartX;
+            const deltaY = e.clientY - dragStartY;
+            
+            if (resizeHandle.classList.contains('nw')) {
+                cropBox.style.left = (originalCropBox.left + deltaX) + 'px';
+                cropBox.style.top = (originalCropBox.top + deltaY) + 'px';
+                cropBox.style.width = (originalCropBox.width - deltaX) + 'px';
+                cropBox.style.height = (originalCropBox.height - deltaY) + 'px';
+            } else if (resizeHandle.classList.contains('ne')) {
+                cropBox.style.top = (originalCropBox.top + deltaY) + 'px';
+                cropBox.style.width = (originalCropBox.width + deltaX) + 'px';
+                cropBox.style.height = (originalCropBox.height - deltaY) + 'px';
+            } else if (resizeHandle.classList.contains('sw')) {
+                cropBox.style.left = (originalCropBox.left + deltaX) + 'px';
+                cropBox.style.width = (originalCropBox.width - deltaX) + 'px';
+                cropBox.style.height = (originalCropBox.height + deltaY) + 'px';
+            } else if (resizeHandle.classList.contains('se')) {
+                cropBox.style.width = (originalCropBox.width + deltaX) + 'px';
+                cropBox.style.height = (originalCropBox.height + deltaY) + 'px';
+            }
+        }
+        
+        function handleTouch(e) {
+            const touch = e.touches[0];
+            const mouseEvent = new MouseEvent(e.type.replace('touch', 'mouse'), {
+                clientX: touch.clientX,
+                clientY: touch.clientY
+            });
+            e.target.dispatchEvent(mouseEvent);
+            e.preventDefault();
+        }
+        
+        async function cropImage() {
+            recognitionVersion++;
+            document.getElementById('recognitionResult').style.display = 'none';
+            document.getElementById('recognizeBtn').style.display = 'none';
+            document.getElementById('saveCropBtn').style.display = 'none';
+            document.getElementById('croppedSection').style.display = 'none';
+            const params = new URLSearchParams({
+                x1: cropX1,
+                y1: cropY1,
+                x2: cropX2,
+                y2: cropY2
+            });
+            
+            showStatus('Cropping image...');
+            
+            try {
+                const response = await fetch('/crop?' + params);
+                if (response.ok) {
+                    // Wait a bit for server to process
+                    await new Promise(resolve => setTimeout(resolve, 200));
+                    
+                    // Show cropped image
+                    const croppedImg = document.getElementById('croppedImage');
+                    croppedImg.onload = function() {
+                        document.getElementById('croppedSection').style.display = 'block';
+                        document.getElementById('saveCropBtn').style.display = 'inline-block';
+                        document.getElementById('recognizeBtn').style.display = 'inline-block';
+                        showStatus('Image cropped successfully!');
+                    };
+                    
+                    croppedImg.onerror = function() {
+                        showStatus('Failed to load cropped image', true);
+                    };
+                    croppedImg.src = '/cropped?t=' + new Date().getTime();
+                    
+                } else {
+                    showStatus('Failed to crop image', true);
+                }
+            } catch (error) {
+                showStatus('Error: ' + error, true);
+            }
+        }
+        
+        function resetCrop() {
+            recognitionVersion++;
+            cropBox.style.display = 'none';
+            document.getElementById('cropBtn').style.display = 'none';
+            document.getElementById('resetBtn').style.display = 'none';
+            document.getElementById('saveCropBtn').style.display = 'none';
+            document.getElementById('recognizeBtn').style.display = 'none';
+            document.getElementById('recognitionResult').style.display = 'none';
+        }
+
+        function renderCubeFace(rows) {
+            const colours = {
+                W: ['white', '#ffffff', '#111111'],
+                O: ['orange', '#ff8c00', '#111111'],
+                R: ['red', '#d32f2f', '#ffffff'],
+                Y: ['yellow', '#ffeb3b', '#111111'],
+                G: ['green', '#168344', '#ffffff'],
+                B: ['blue', '#1565c0', '#ffffff'],
+                '?': ['unknown', '#808080', '#ffffff']
+            };
+            if (!Array.isArray(rows) || rows.length !== 3 ||
+                rows.some(row => !Array.isArray(row) || row.length !== 3 ||
+                    row.some(colour => typeof colour !== 'string' ||
+                        !Object.prototype.hasOwnProperty.call(colours, colour)))) {
+                throw new Error('Invalid recognition result');
+            }
+
+            const face = document.getElementById('cubeFace');
+            face.textContent = '';
+            face.setAttribute('aria-label', 'Recognized cube face: ' +
+                rows.map(row => row.map(colour => colours[colour][0]).join(', ')).join('; '));
+            rows.forEach(row => row.forEach(colour => {
+                const sticker = document.createElement('span');
+                sticker.className = 'cube-sticker';
+                sticker.style.backgroundColor = colours[colour][1];
+                sticker.style.color = colours[colour][2];
+                sticker.textContent = colour;
+                sticker.title = colours[colour][0];
+                face.appendChild(sticker);
+            }));
+        }
+
+        async function recognizeColors() {
+            const version = recognitionVersion;
+            const button = document.getElementById('recognizeBtn');
+            const result = document.getElementById('recognitionResult');
+            button.disabled = true;
+            result.style.display = 'none';
+            showStatus('Recognizing colours...');
+            try {
+                const response = await fetch('/recognize', {cache: 'no-store'});
+                if (!response.ok) throw new Error(await response.text());
+                const rows = await response.json();
+                if (version !== recognitionVersion) return;
+                renderCubeFace(rows);
+                result.style.display = 'block';
+                showStatus('Colours recognized');
+            } catch (error) {
+                if (version === recognitionVersion) showStatus('Recognition failed: ' + error.message, true);
+            } finally {
+                button.disabled = false;
+            }
+        }
+        
+        async function saveCrop() {
+            showStatus('Saving cropped image...');
+            
+            try {
+                const response = await fetch('/save_crop');
+                if (response.ok) {
+                    showStatus('Cropped image saved as cube_cropped.jpg');
+                } else {
+                    showStatus('Failed to save cropped image', true);
+                }
+            } catch (error) {
+                showStatus('Error: ' + error, true);
+            }
+        }
+        
+        // Initial capture on load
+        window.onload = function() {
+            captureImage();
+        };
+    </script>
+</body>
+</html>

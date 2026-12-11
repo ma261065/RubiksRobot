@@ -6,22 +6,32 @@ import socket
 import time
 import jpeg
 import gc
-from machine import Pin
-from camera import Camera, GrabMode, PixelFormat, FrameSize, GainCeiling
+import ujson
+import cube_colors
+from machine import Pin, PWM
+from camera import Camera, GrabMode, PixelFormat, FrameSize
 
-cam = Camera(pixel_format=PixelFormat.JPEG,
+CROP_SATURATION_NUMERATOR = 5
+CROP_SATURATION_DENOMINATOR = 4
+
+# AI Thinker-style ESP32-CAM pinout for generic firmware (data pins D0-D7).
+cam = Camera(data_pins=[5, 18, 19, 21, 36, 39, 34, 35],
+    vsync_pin=25,
+    href_pin=23,
+    sda_pin=26,
+    scl_pin=27,
+    pclk_pin=22,
+    xclk_pin=0,
+    xclk_freq=20000000,
+    powerdown_pin=32,
+    reset_pin=-1,
+    pixel_format=PixelFormat.JPEG,
     frame_size=FrameSize.QVGA,
     jpeg_quality=90,
     fb_count=1,
     grab_mode=GrabMode.WHEN_EMPTY)
 
-flash = Pin(4, Pin.OUT)  # GPIO pin for flash control
-
-# Initialize camera
-def init_camera():
-    """Initialize the camera with default settings"""
-    cam.init()
-    return True
+flash = PWM(Pin(4), freq=5000, duty_u16=0)
 
 class CameraWebServer:
     def __init__(self, ssid, password):
@@ -48,35 +58,62 @@ class CameraWebServer:
         print('IP address:', wlan.ifconfig()[0])
         return wlan.ifconfig()[0]
     
-    def capture_image(self, quality=10, brightness=0, contrast=0, saturation=0, use_flash=True):
+    def capture_image(self, quality=90, brightness=0, contrast=2, saturation=2,
+                      use_flash=True, flash_level=2, exposure=None,
+                      white_balance=2):
         """Capture image with specified settings"""
-        # Note: The camera settings are not implemented for this camera module
-        # You would need to add the appropriate camera control methods here
-        
-        if use_flash:
-            flash.value(1)
-            time.sleep(0.1)  # Give flash time to turn on
+        if not (0 <= quality <= 100 and -2 <= brightness <= 2
+                and -2 <= contrast <= 2 and -2 <= saturation <= 2
+                and 0 <= flash_level <= 100
+                and (exposure is None or exposure == 'auto'
+                     or isinstance(exposure, int) and 0 <= exposure <= 1200)
+                and 0 <= white_balance <= 4):
+            raise ValueError("Camera settings are out of range")
 
-        # Capture image
-        self.image_data = cam.capture()
+        cam.quality = quality
+        cam.brightness = brightness
+        cam.contrast = contrast
+        cam.saturation = saturation
+        if exposure == 'auto':
+            cam.exposure_ctrl = True
+        elif exposure is not None:
+            cam.exposure_ctrl = False
+            cam.aec_value = exposure
+        cam.whitebal = True
+        cam.awb_gain = True
+        cam.wb_mode = white_balance
 
-        # Flash off
-        flash.value(0)
+        try:
+            if use_flash and flash_level:
+                flash.duty_u16(flash_level * 65535 // 100)
+                time.sleep(0.1)
+
+            # Discard a frame that may have been queued before the settings changed.
+            self.image_data = None
+            if cam.capture() is None:
+                raise OSError("Failed to capture camera frame")
+            self.image_data = cam.capture()
+            if self.image_data is None:
+                raise OSError("Failed to capture camera frame")
+        finally:
+            flash.duty_u16(0)
         
         # Save to file for processing
         with open('cube.jpg', 'wb') as f:
             f.write(self.image_data)
+        self.cropped_data = None
         
         return True
     
     def crop_image(self, x1, y1, x2, y2):
         """Crop the current image"""
+        self.cropped_data = None
         if not self.image_data:
             return False
         
         try:
             # Decode current image
-            decoder = jpeg.Decoder(format="RGB888")
+            decoder = jpeg.Decoder(pixel_format="RGB888")
             dimensions = decoder.get_img_info(self.image_data)
             width = dimensions[0]
             height = dimensions[1]
@@ -99,19 +136,32 @@ class CameraWebServer:
             # Create cropped image data
             cropped_data = bytearray(crop_width * crop_height * 3)
             
-            # Copy pixel data
+            # Copy pixels while increasing HSV saturation without changing hue or value.
             for y in range(crop_height):
                 for x in range(crop_width):
                     src_idx = ((y1 + y) * width + (x1 + x)) * 3
                     dst_idx = (y * crop_width + x) * 3
                     
                     if src_idx + 2 < len(rgb_data) and dst_idx + 2 < len(cropped_data):
-                        cropped_data[dst_idx] = rgb_data[src_idx]
-                        cropped_data[dst_idx + 1] = rgb_data[src_idx + 1]
-                        cropped_data[dst_idx + 2] = rgb_data[src_idx + 2]
+                        red = rgb_data[src_idx]
+                        green = rgb_data[src_idx + 1]
+                        blue = rgb_data[src_idx + 2]
+                        high = max(red, green, blue)
+                        chroma = high - min(red, green, blue)
+                        if chroma:
+                            boosted = min(high, (chroma * CROP_SATURATION_NUMERATOR +
+                                                 CROP_SATURATION_DENOMINATOR // 2) //
+                                          CROP_SATURATION_DENOMINATOR)
+                            cropped_data[dst_idx] = high - ((high - red) * boosted + chroma // 2) // chroma
+                            cropped_data[dst_idx + 1] = high - ((high - green) * boosted + chroma // 2) // chroma
+                            cropped_data[dst_idx + 2] = high - ((high - blue) * boosted + chroma // 2) // chroma
+                        else:
+                            cropped_data[dst_idx] = red
+                            cropped_data[dst_idx + 1] = green
+                            cropped_data[dst_idx + 2] = blue
             
             # Encode cropped image
-            encoder = jpeg.Encoder(height=crop_height, width=crop_width, format="RGB888", quality=90)
+            encoder = jpeg.Encoder(height=crop_height, width=crop_width, pixel_format="RGB888", quality=90)
             self.cropped_data = encoder.encode(cropped_data)
             
             return True
@@ -174,19 +224,56 @@ class CameraWebServer:
                             key, value = param.split('=')
                             params[key] = value
                 
-                # Capture with settings
-                quality = int(params.get('quality', '10'))
-                brightness = int(params.get('brightness', '0'))
-                contrast = int(params.get('contrast', '0'))
-                saturation = int(params.get('saturation', '0'))
-                use_flash = params.get('flash', '0') == '1'
-                
-                self.capture_image(quality, brightness, contrast, saturation, use_flash)
+                # Capture with settings.
+                try:
+                    quality = int(params.get('quality', '90'))
+                    brightness = int(params.get('brightness', '0'))
+                    contrast = int(params.get('contrast', '2'))
+                    saturation = int(params.get('saturation', '2'))
+                    use_flash = params.get('flash', '1') == '1'
+                    flash_level = int(params.get('flash_level', '2'))
+                    exposure = params.get('exposure')
+                    if exposure is not None and exposure != 'auto':
+                        exposure = int(exposure)
+                    white_balance = int(params.get('white_balance', '2'))
+                    self.capture_image(quality, brightness, contrast, saturation,
+                                       use_flash, flash_level, exposure,
+                                       white_balance)
+                except (ValueError, OSError, AttributeError) as e:
+                    print(f"Capture error: {e}")
+                    client.send('HTTP/1.1 500 Internal Server Error\r\n')
+                    client.send('Content-Type: text/plain\r\n')
+                    client.send('Connection: close\r\n\r\n')
+                    client.send(str(e))
+                    return
                 
                 client.send('HTTP/1.1 200 OK\r\n')
                 client.send('Content-Type: text/plain\r\n')
                 client.send('Connection: close\r\n\r\n')
                 client.send('OK')
+
+            elif path == '/recognize':
+                if not self.cropped_data:
+                    client.sendall(b'HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\nNo cropped image available')
+                else:
+                    try:
+                        gc.collect()
+                        result = cube_colors.recognize_jpeg(
+                            self.cropped_data,
+                            saturation_boost=CROP_SATURATION_NUMERATOR / CROP_SATURATION_DENOMINATOR)
+                    except (ValueError, OSError, MemoryError) as e:
+                        print(f"Recognition error: {e}")
+                        client.sendall(b'HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n')
+                        client.sendall(str(e).encode('utf-8'))
+                    else:
+                        body = ujson.dumps(result).encode('utf-8')
+                        headers = ('HTTP/1.1 200 OK\r\n'
+                                   'Content-Type: application/json\r\n'
+                                   'Content-Length: {}\r\n'
+                                   'Cache-Control: no-store\r\n'
+                                   'Connection: close\r\n\r\n').format(len(body))
+                        client.sendall(headers.encode('utf-8'))
+                        client.sendall(body)
 
             elif path.startswith('/cropped'):
                 # Serve cropped image
@@ -202,13 +289,13 @@ class CameraWebServer:
                     response += b'Connection: close\r\n\r\n'
                     
                     # Send headers
-                    client.send(response)
+                    client.sendall(response)
                     
                     # Send image data in chunks to avoid memory issues
                     chunk_size = 1024
                     for i in range(0, len(self.cropped_data), chunk_size):
                         chunk = self.cropped_data[i:i+chunk_size]
-                        client.send(chunk)
+                        client.sendall(chunk)
                     
                     print("Cropped image sent successfully")
                 else:
@@ -256,12 +343,15 @@ class CameraWebServer:
             elif path.startswith('/image'):
                 # Serve current image
                 if self.image_data:
-                    client.send('HTTP/1.1 200 OK\r\n')
-                    client.send('Content-Type: image/jpeg\r\n')
-                    client.send(f'Content-Length: {len(self.image_data)}\r\n')
-                    client.send('Cache-Control: no-cache\r\n')
-                    client.send('Connection: close\r\n\r\n')
-                    client.send(self.image_data)
+                    headers = (
+                        'HTTP/1.1 200 OK\r\n'
+                        'Content-Type: image/jpeg\r\n'
+                        f'Content-Length: {len(self.image_data)}\r\n'
+                        'Cache-Control: no-cache\r\n'
+                        'Connection: close\r\n\r\n'
+                    )
+                    client.sendall(headers.encode())
+                    client.sendall(self.image_data)
                 else:
                     client.send('HTTP/1.1 404 Not Found\r\n')
                     client.send('Connection: close\r\n\r\n')
@@ -277,7 +367,7 @@ class CameraWebServer:
             client.close()
     
     def start_server(self, port=80):
-        """Start the web server"""
+        """Start the web server."""
         self.server_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.server_socket.bind(('', port))
         self.server_socket.listen(5)
@@ -300,9 +390,6 @@ class CameraWebServer:
         print('Server stopped')
 
 def main():
-    # Initialize camera
-    init_camera()
-        
     # WiFi credentials
     SSID = 'DODO-31BF'
     PASSWORD = 'PU7QUYXQE7'
